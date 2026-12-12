@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>梦幻工具箱（捉鬼 · 打宝图 本地免广告版）</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <div class="row">
+        <h1>
+          梦幻坐标工具箱
+          <span class="badge">800×600 · 本地免广告</span>
+        </h1>
+        <div class="tabs" role="tablist">
+          <button id="tabZhuogui" class="tab-btn active" type="button">捉鬼</button>
+          <button id="tabBaotu" class="tab-btn" type="button">打宝图</button>
+        </div>
+      </div>
+      <span id="statusText" class="status-text">未启动识别（支持手动选图或屏幕自动识别）</span>
+    </div>
+
+    <div class="card">
+      <div class="tips">
+        <strong>使用说明：</strong>
+        <ul>
+          <li>开启游戏内 <strong>色弱模式</strong>（ALT+S → 界面设置 → 勾选“色弱模式”并保存），可大幅提升识别准确率。</li>
+          <li>点击“开始自动识别”并选择梦幻西游 800×600 游戏窗口；如任务追踪位置有偏移，点“校准识别区域”直接在预览图上框选任务栏即可。</li>
+        </ul>
+      </div>
+
+      <div class="form-grid">
+        <div class="form-label">自动识别</div>
+        <div class="row">
+          <button id="btnStart" class="btn btn-primary">开始自动识别</button>
+          <button id="btnStop" class="btn btn-danger" disabled>停止</button>
+          <button id="btnPip" class="btn">把地图放到浏览器外面</button>
+          <button id="btnToggleRoi" class="btn">校准识别区域 / 调试</button>
+        </div>
+
+        <div class="form-label">全局旗子</div>
+        <label class="switch">
+          <input id="chkFlags" type="checkbox" />
+          <span>显示长寿 / 傲来 / 朱紫 77 导标旗点位与网格</span>
+        </label>
+
+        <div class="form-label">黑白地图</div>
+        <label class="switch">
+          <input id="chkGray" type="checkbox" />
+          <span>黑白显示底图（坐标框更醒目）</span>
+        </label>
+
+        <div id="highProbLabel" class="form-label">高概率区域</div>
+        <label id="highProbRow" class="switch">
+          <input id="chkHighProb" type="checkbox" />
+          <span>深色区域出现鬼的概率较高</span>
+        </label>
+
+        <div id="hideBigLabel" class="form-label">不捉大鬼</div>
+        <label id="hideBigRow" class="switch">
+          <input id="chkHideBig" type="checkbox" />
+          <span>隐藏大鬼地图</span>
+        </label>
+
+        <div class="form-label">坐标颜色</div>
+        <div class="row">
+          <input id="inputColor" class="color-input" type="color" value="#FF5722" />
+          <span id="primaryCoordLabel" class="status-text">小鬼手动/当前：</span>
+          <select id="smallMapSelect" class="select"></select>
+          <input id="smallPosInput" class="input input-sm" type="text" placeholder="66,66" />
+          <input id="baotuPosInput" class="input input-sm hidden" type="text" placeholder="50,50" />
+        </div>
+
+        <div id="baotuScenesLabel" class="form-label hidden">场景</div>
+        <div id="baotuScenesRow" class="scene-pills hidden"></div>
+
+        <div id="bigManualRow" class="form-label">大鬼坐标</div>
+        <div id="bigManualControls" class="row">
+          <select id="bigMapSelect" class="select"></select>
+          <input id="bigPosInput" class="input input-sm" type="text" placeholder="175,75" />
+        </div>
+
+        <div class="form-label">位置</div>
+        <div id="mapsHome">
+          <div id="mapsWrap" class="maps-wrap">
+            <div id="smallBox" class="map-box">
+              <div id="smallTag" class="map-tag">小鬼</div>
+              <canvas id="smallCanvas"></canvas>
+            </div>
+            <div id="bigBox" class="map-box">
+              <div id="bigTag" class="map-tag">大鬼</div>
+              <canvas id="bigCanvas"></canvas>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div id="roiPanel" class="roi-panel hidden">
+        <div class="row" style="margin-bottom: 10px;">
+          <strong>800×600 识别区域校准</strong>
+          <span class="status-text">在下方画面上按住鼠标左键拖拽，框住右侧“任务追踪”文字区域</span>
+          <button id="btnResetRoi" class="btn">重置 800×600 默认区域</button>
+          <span class="status-text hidden">亮度阈值：<span id="thresholdVal">155</span></span>
+          <input id="inputThreshold" class="hidden" type="range" min="120" max="220" value="155" />
+        </div>
+        <div class="row" style="align-items: flex-start;">
+          <div style="flex: 1 1 360px;">
+            <div class="status-text" style="margin-bottom: 4px;">游戏窗口预览（绿框为当前识别区域）</div>
+            <div class="roi-preview-wrap">
+              <canvas id="roiPreviewCanvas"></canvas>
+            </div>
+          </div>
+          <div style="flex: 1 1 260px;">
+            <div class="status-text" style="margin-bottom: 4px;">PP-OCRv4 检测框预览（原彩直出，无需调阈值）</div>
+            <canvas id="ocrBinaryCanvas" style="width: 100%; border: 1px solid var(--border); border-radius: 6px; background: #000;"></canvas>
+            <div id="ocrDebugText" class="ocr-debug" style="margin-top: 8px;">等待识别...</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>
