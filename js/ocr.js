@@ -161,7 +161,7 @@ export class ScreenGhostRecognizer {
     this.lastSignature = "";
 
     this.roi = { ...DEFAULT_ROI_800X600 };
-    this.intervalMs = 900;
+    this.intervalMs = 1200;
     this.mode = "zhuogui";
   }
 
@@ -204,14 +204,22 @@ export class ScreenGhostRecognizer {
 
     this.running = true;
     this.onStatus?.("自动识别运行中（本地 PP-OCRv4 ONNX · 800×600）");
-    this.tick();
-    this.timer = setInterval(() => this.tick(), this.intervalMs);
+    this.scheduleNextTick(0);
+  }
+
+  scheduleNextTick(delay = this.intervalMs) {
+    if (!this.running) return;
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = setTimeout(async () => {
+      await this.tick();
+      if (this.running) this.scheduleNextTick(this.intervalMs);
+    }, delay);
   }
 
   stop() {
     this.running = false;
     if (this.timer) {
-      clearInterval(this.timer);
+      clearTimeout(this.timer);
       this.timer = null;
     }
     if (this.stream) {
