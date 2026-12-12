@@ -113,7 +113,8 @@ export function parseGhostTasksFromText(rawText) {
         if (!coordMatch) continue;
         const x = parseInt(coordMatch[1], 10);
         const y = parseInt(coordMatch[2], 10);
-        if (x >= 0 && y >= 0 && x <= m.w + 15 && y <= m.h + 15) {
+        // 捉鬼坐标带有 ±50 随机偏移（如五庄观 99x74 会出现 139,75），放宽上限至 +60
+        if (x >= 0 && y >= 0 && x <= m.w + 60 && y <= m.h + 60) {
           return { map: m, pos: `${x},${y}` };
         }
       }
@@ -126,7 +127,7 @@ export function parseGhostTasksFromText(rawText) {
       if (coordMatch) {
         const x = parseInt(coordMatch[1], 10);
         const y = parseInt(coordMatch[2], 10);
-        if (x >= 0 && y >= 0 && x <= fuzzyMap.w + 15 && y <= fuzzyMap.h + 15) {
+        if (x >= 0 && y >= 0 && x <= fuzzyMap.w + 60 && y <= fuzzyMap.h + 60) {
           return { map: fuzzyMap, pos: `${x},${y}` };
         }
       }
