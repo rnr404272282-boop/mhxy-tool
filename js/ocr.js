@@ -201,7 +201,15 @@ export class ScreenGhostRecognizer {
     this.video.srcObject = this.stream;
     await this.video.play();
 
-    await this.ocr.init((msg) => this.onStatus?.(msg));
+    try {
+      await this.ocr.init((msg) => this.onStatus?.(msg));
+    } catch (err) {
+      this.stop();
+      throw err;
+    }
+
+    // 若下载模型期间用户点了停止，直接退出
+    if (!this.stream) return;
 
     this.running = true;
     this.onStatus?.("自动识别运行中（本地 PP-OCRv4 ONNX · 800×600）");
@@ -232,8 +240,12 @@ export class ScreenGhostRecognizer {
     this.onStop?.();
   }
 
+  hasVideo() {
+    return Boolean(this.stream && this.video.videoWidth && this.video.videoHeight);
+  }
+
   drawVideoFrameToPreview(previewCanvas) {
-    if (!this.running || !this.video.videoWidth || !this.video.videoHeight) return false;
+    if (!this.hasVideo()) return false;
     const vw = this.video.videoWidth;
     const vh = this.video.videoHeight;
     previewCanvas.width = vw;

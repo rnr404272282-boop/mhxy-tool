@@ -19,7 +19,6 @@
           <button id="tabBaotu" class="tab-btn" type="button">打宝图</button>
         </div>
       </div>
-      <span id="statusText" class="status-text">未启动识别（支持手动选图或屏幕自动识别）</span>
     </div>
 
     <div class="card">
@@ -33,11 +32,14 @@
 
       <div class="form-grid">
         <div class="form-label">自动识别</div>
-        <div class="row">
-          <button id="btnStart" class="btn btn-primary">开始自动识别</button>
-          <button id="btnStop" class="btn btn-danger" disabled>停止</button>
-          <button id="btnPip" class="btn">把地图放到浏览器外面</button>
-          <button id="btnToggleRoi" class="btn">校准识别区域 / 调试</button>
+        <div>
+          <div class="row">
+            <button id="btnStart" class="btn btn-primary">开始自动识别</button>
+            <button id="btnStop" class="btn btn-danger" disabled>停止</button>
+            <button id="btnPip" class="btn">把地图放到浏览器外面</button>
+            <button id="btnToggleRoi" class="btn">校准识别区域 / 调试</button>
+          </div>
+          <div id="statusText" class="status-text" style="margin-top: 6px;">未启动识别（支持手动选图或屏幕自动识别）</div>
         </div>
 
         <div class="form-label">全局旗子</div>

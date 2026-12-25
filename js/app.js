@@ -273,9 +273,9 @@ recognizer.setMode(state.mode);
 recognizer.setRoi(roi);
 recognizer.setThreshold(state.threshold);
 
-// 定期刷新校准预览
+// 定期刷新校准预览（选中窗口后立即显示，无需等模型加载完毕）
 setInterval(() => {
-  if (recognizer.running && !els.roiPanel.classList.contains("hidden")) {
+  if (recognizer.hasVideo() && !els.roiPanel.classList.contains("hidden")) {
     recognizer.drawVideoFrameToPreview(els.roiPreviewCanvas);
   }
 }, 500);
@@ -359,10 +359,15 @@ els.baotuPosInput.addEventListener("input", () => {
 els.btnStart.addEventListener("click", async () => {
   try {
     els.btnStart.disabled = true;
-    await recognizer.start();
     els.btnStop.disabled = false;
+    await recognizer.start();
+    if (!recognizer.running) {
+      els.btnStart.disabled = false;
+      els.btnStop.disabled = true;
+    }
   } catch (err) {
     els.btnStart.disabled = false;
+    els.btnStop.disabled = true;
     els.statusText.textContent = err.message || String(err);
     els.statusText.className = "status-text err";
   }

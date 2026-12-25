@@ -1,25 +1,184 @@
 // 浏览器本地 PP-OCRv4（ONNX Runtime Web）中文文字检测 + 识别引擎
-// 针对 WASM 内存严格优化：固定输入分桶尺寸、禁用 Arena 无限扩张、复用画布与缓冲、及时 dispose Tensor
+// 支持 Cache Storage 持久化离线缓存、实时下载进度提示、GitHub Pages 卡顿时自动切换 jsDelivr 镜像
 
+const CACHE_NAME = "mhxy-ppocr-cache-v1";
 const ORT_JS = "./assets/ocr/ort.wasm.min.js";
-const DET_MODEL = "./assets/ocr/ch_PP-OCRv4_det_infer.onnx";
-const REC_MODEL = "./assets/ocr/ch_PP-OCRv4_rec_infer.onnx";
-const KEYS_TXT = "./assets/ocr/ppocr_keys_v1.txt";
+const ORT_JS_CDN = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.17.3/dist/ort.wasm.min.js";
+
+const ASSETS = {
+  keys: {
+    local: "./assets/ocr/ppocr_keys_v1.txt",
+    cdn: "https://cdn.jsdelivr.net/npm/@gutenye/ocr-models@1.4.2/assets/ppocr_keys_v1.txt",
+    label: "中文字典",
+    type: "text/plain; charset=utf-8",
+  },
+  wasmSimd: {
+    local: "./assets/ocr/ort-wasm-simd.wasm",
+    cdn: "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.17.3/dist/ort-wasm-simd.wasm",
+    label: "WASM 推理引擎",
+    type: "application/wasm",
+  },
+  wasmBasic: {
+    local: "./assets/ocr/ort-wasm.wasm",
+    cdn: "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.17.3/dist/ort-wasm.wasm",
+    label: "WASM 基础引擎",
+    type: "application/wasm",
+  },
+  det: {
+    local: "./assets/ocr/ch_PP-OCRv4_det_infer.onnx",
+    cdn: "https://cdn.jsdelivr.net/npm/@gutenye/ocr-models@1.4.2/assets/ch_PP-OCRv4_det_infer.onnx",
+    label: "PP-OCRv4 检测模型",
+    type: "application/octet-stream",
+  },
+  rec: {
+    local: "./assets/ocr/ch_PP-OCRv4_rec_infer.onnx",
+    cdn: "https://cdn.jsdelivr.net/npm/@gutenye/ocr-models@1.4.2/assets/ch_PP-OCRv4_rec_infer.onnx",
+    label: "PP-OCRv4 识别模型",
+    type: "application/octet-stream",
+  },
+};
+
+function supportsWasmSimd() {
+  try {
+    return WebAssembly.validate(
+      new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, 10, 1, 8, 0, 65, 0, 253, 15, 253, 98, 11])
+    );
+  } catch {
+    return false;
+  }
+}
+
+function isLocalhost() {
+  return location.hostname === "localhost" || location.hostname === "127.0.0.1";
+}
 
 let ortLoadPromise = null;
 function loadOrtScript() {
   if (window.ort) return Promise.resolve(window.ort);
   if (!ortLoadPromise) {
     ortLoadPromise = new Promise((resolve, reject) => {
-      const s = document.createElement("script");
-      s.src = ORT_JS;
-      s.async = true;
-      s.onload = () => (window.ort ? resolve(window.ort) : reject(new Error("onnxruntime-web 加载失败")));
-      s.onerror = () => reject(new Error("无法加载 ./assets/ocr/ort.wasm.min.js"));
-      document.head.appendChild(s);
+      const tryLoad = (src, fallback) => {
+        const s = document.createElement("script");
+        s.src = src;
+        s.async = true;
+        s.onload = () => (window.ort ? resolve(window.ort) : reject(new Error("onnxruntime-web 加载失败")));
+        s.onerror = () => {
+          if (fallback) tryLoad(fallback, null);
+          else reject(new Error("无法加载 onnxruntime-web 脚本"));
+        };
+        document.head.appendChild(s);
+      };
+      tryLoad(ORT_JS, ORT_JS_CDN);
     });
   }
   return ortLoadPromise;
+}
+
+// 带卡顿超时检测的流式下载（显示实时百分比与 MB）
+async function fetchBufferWithProgress(url, label, onProgress, stallTimeoutMs = 15000) {
+  const controller = new AbortController();
+  let stallTimer = setTimeout(() => controller.abort(), stallTimeoutMs);
+  const resetStall = () => {
+    clearTimeout(stallTimer);
+    stallTimer = setTimeout(() => controller.abort(), stallTimeoutMs);
+  };
+
+  try {
+    const resp = await fetch(url, { signal: controller.signal });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+
+    const total = Number(resp.headers.get("content-length")) || 0;
+    if (!resp.body) {
+      const ab = await resp.arrayBuffer();
+      return new Uint8Array(ab);
+    }
+
+    const reader = resp.body.getReader();
+    const chunks = [];
+    let loaded = 0;
+    let lastEmit = 0;
+
+    while (true) {
+      const { done, value } = await reader.read();
+      resetStall();
+      if (done) break;
+      chunks.push(value);
+      loaded += value.byteLength;
+      const now = performance.now();
+      if (now - lastEmit > 120) {
+        lastEmit = now;
+        const mbLoaded = (loaded / 1048576).toFixed(1);
+        if (total > 0) {
+          const pct = Math.min(99, Math.round((loaded / total) * 100));
+          const mbTotal = (total / 1048576).toFixed(1);
+          onProgress?.(`正在下载${label} ${pct}% (${mbLoaded}/${mbTotal} MB)...`);
+        } else {
+          onProgress?.(`正在下载${label} (${mbLoaded} MB)...`);
+        }
+      }
+    }
+
+    const out = new Uint8Array(loaded);
+    let offset = 0;
+    for (const c of chunks) {
+      out.set(c, offset);
+      offset += c.byteLength;
+    }
+    return out;
+  } finally {
+    clearTimeout(stallTimer);
+  }
+}
+
+// 优先读 Cache Storage 本地持久化缓存；未缓存时拉取（GitHub Pages 慢时自动切 jsDelivr CDN）并永久缓存
+async function loadCachedAsset(asset, onProgress) {
+  const cacheKey = new URL(asset.local, window.location.href).href;
+
+  if ("caches" in window) {
+    try {
+      const cache = await caches.open(CACHE_NAME);
+      const cached = await cache.match(cacheKey);
+      if (cached && cached.ok) {
+        onProgress?.(`从本地缓存秒载${asset.label}...`);
+        return new Uint8Array(await cached.arrayBuffer());
+      }
+    } catch {}
+  }
+
+  // 本地 localhost 优先直连本地；公网 GitHub Pages 优先走加速 CDN 失败则回退本站（避免国内直连 github.io 卡死）
+  const urls = isLocalhost() ? [asset.local, asset.cdn] : [asset.cdn, asset.local];
+  let buf = null;
+  let lastErr = null;
+
+  for (let i = 0; i < urls.length; i++) {
+    try {
+      const srcTag = i === 0 ? "" : "（切换备用源）";
+      onProgress?.(`正在下载${asset.label}${srcTag}...`);
+      buf = await fetchBufferWithProgress(urls[i], asset.label, onProgress, 15000);
+      if (buf && buf.byteLength > 0) break;
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+
+  if (!buf) {
+    throw new Error(`下载${asset.label}失败：${lastErr?.message || "网络超时"}`);
+  }
+
+  if ("caches" in window) {
+    try {
+      const cache = await caches.open(CACHE_NAME);
+      await cache.put(
+        cacheKey,
+        new Response(buf, {
+          status: 200,
+          headers: { "Content-Type": asset.type },
+        })
+      );
+    } catch {}
+  }
+
+  return buf;
 }
 
 function disposeResults(results) {
@@ -38,8 +197,8 @@ export class LocalPPOcr {
     this.recSession = null;
     this.dict = [];
     this.initPromise = null;
+    this.wasmBlobUrl = null;
 
-    // 复用临时 Canvas，避免每帧反复创建大量位图对象
     this.detCanvas = document.createElement("canvas");
     this.recCanvas = document.createElement("canvas");
   }
@@ -49,19 +208,26 @@ export class LocalPPOcr {
     if (this.initPromise) return this.initPromise;
 
     this.initPromise = (async () => {
-      onProgress?.("正在加载 ONNX Runtime Web 引擎...");
+      onProgress?.("正在加载 ONNX Runtime Web 脚本...");
       this.ort = await loadOrtScript();
-      this.ort.env.wasm.wasmPaths = new URL("./assets/ocr/", window.location.href).href;
       this.ort.env.wasm.numThreads = 1;
 
-      onProgress?.("正在加载中文字符字典...");
-      const keysResp = await fetch(KEYS_TXT);
-      if (!keysResp.ok) throw new Error("无法加载 ppocr_keys_v1.txt");
-      const keysText = await keysResp.text();
+      const simd = supportsWasmSimd();
+      this.ort.env.wasm.simd = simd;
+      const wasmAsset = simd ? ASSETS.wasmSimd : ASSETS.wasmBasic;
+      const wasmBuf = await loadCachedAsset(wasmAsset, onProgress);
+      if (this.wasmBlobUrl) URL.revokeObjectURL(this.wasmBlobUrl);
+      this.wasmBlobUrl = URL.createObjectURL(new Blob([wasmBuf], { type: "application/wasm" }));
+      this.ort.env.wasm.wasmPaths = {
+        "ort-wasm-simd.wasm": this.wasmBlobUrl,
+        "ort-wasm.wasm": this.wasmBlobUrl,
+      };
+
+      const keysBuf = await loadCachedAsset(ASSETS.keys, onProgress);
+      const keysText = new TextDecoder("utf-8").decode(keysBuf);
       const lines = keysText.replace(/\r/g, "").split("\n");
       this.dict = ["", ...lines.filter((l) => l.length > 0), " "];
 
-      // 关键：关闭 CPU MemArena 和 MemPattern，防止动态形状导致 WASM 内存持续增长引发 Out of Memory
       const sessionOpt = {
         executionProviders: ["wasm"],
         enableCpuMemArena: false,
@@ -69,11 +235,13 @@ export class LocalPPOcr {
         graphOptimizationLevel: "basic",
       };
 
-      onProgress?.("正在加载 PP-OCRv4 检测模型 (4.7MB)...");
-      this.detSession = await this.ort.InferenceSession.create(DET_MODEL, sessionOpt);
+      const detBuf = await loadCachedAsset(ASSETS.det, onProgress);
+      onProgress?.("正在初始化检测模型...");
+      this.detSession = await this.ort.InferenceSession.create(detBuf, sessionOpt);
 
-      onProgress?.("正在加载 PP-OCRv4 中文识别模型 (10.8MB)...");
-      this.recSession = await this.ort.InferenceSession.create(REC_MODEL, sessionOpt);
+      const recBuf = await loadCachedAsset(ASSETS.rec, onProgress);
+      onProgress?.("正在初始化中文识别模型...");
+      this.recSession = await this.ort.InferenceSession.create(recBuf, sessionOpt);
     })();
 
     try {
@@ -201,11 +369,10 @@ export class LocalPPOcr {
       return cyA - cyB;
     });
 
-    // 单帧最多识别前 16 行，防止游戏切屏/杂乱画面瞬间触发几十次推理
     return boxes.slice(0, 16);
   }
 
-  // SVTR/LCNet 识别单行文本：使用固定宽度分桶 (192/320/480) 防止 WASM 动态内存碎片
+  // SVTR/LCNet 识别单行文本：固定宽度分桶 (192/320/480) 防止 WASM 动态内存碎片
   async recognizeCrop(srcCanvas, box) {
     const recH = 48;
     const rawW = Math.max(32, Math.min(480, Math.round(box.w * (recH / box.h))));
@@ -277,7 +444,6 @@ export class LocalPPOcr {
     const boxes = await this.detectLines(srcCanvas);
     const lines = [];
     for (const box of boxes) {
-      // 每行推理后让出一次主线程，避免浏览器界面卡死并方便 GC 回收内存
       await new Promise((r) => setTimeout(r, 0));
       const res = await this.recognizeCrop(srcCanvas, box);
       if (res.text) {
